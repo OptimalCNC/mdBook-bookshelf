@@ -178,12 +178,10 @@ site/
   searchindex.js                     # shared site-wide search data
   docs/
     index.html                       # former root book
-    bookshelf-searchindex.js
   modules/
     gcode-parser/
       docs/
         index.html
-        bookshelf-searchindex.js
 ```
 
 There should be no generated `docs/bookshelf.html`. Use `/` or `/index.html`

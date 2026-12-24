@@ -11,7 +11,6 @@ const PREPROCESSOR_NAME: &str = "documentation-page-metadata";
 const DOCUMENTATION_INDEX_CSS_NAME: &str = "documentation-index.css";
 const DOCUMENTATION_RETURN_CSS_NAME: &str = "documentation-return.css";
 const DOCUMENTATION_RETURN_JS_NAME: &str = "documentation-return.js";
-const DOCUMENTATION_SEARCH_JS_NAME: &str = "documentation-search.js";
 const DOCUMENTATION_RETURN_LINK_CLASS: &str = "documentation-return-link";
 const DOCUMENTATION_RETURN_LINK_ID: &str = "documentation-return-link";
 const DOCUMENTATION_PAGE_METADATA_ID: &str = "mdbook-bookshelf-page-metadata";
@@ -52,7 +51,6 @@ impl DocumentationAssets {
         let return_css_rel_path = self.asset_dir.join(DOCUMENTATION_RETURN_CSS_NAME);
         let index_css_rel_path = self.asset_dir.join(DOCUMENTATION_INDEX_CSS_NAME);
         let return_js_rel_path = self.asset_dir.join(DOCUMENTATION_RETURN_JS_NAME);
-        let search_js_rel_path = self.asset_dir.join(DOCUMENTATION_SEARCH_JS_NAME);
         let gitignore_rel_path = self.asset_dir.join(DOCUMENTATION_ASSET_GITIGNORE_NAME);
         let readme_rel_path = self.asset_dir.join(DOCUMENTATION_ASSET_README_NAME);
 
@@ -76,10 +74,6 @@ impl DocumentationAssets {
             &self.config_root.join(&return_js_rel_path),
             &render_documentation_return_js(&self.index_title),
         )?;
-        write_asset_file(
-            &self.config_root.join(&search_js_rel_path),
-            &render_documentation_search_js(),
-        )?;
 
         Ok(())
     }
@@ -91,7 +85,7 @@ impl DocumentationAssets {
             "failed to append documentation index stylesheet to output.html.additional-css",
         )?;
 
-        self.append_documentation_search_assets(config)
+        Ok(())
     }
 
     pub fn append_documentation_runtime_assets(&self, config: &mut Config) -> Result<()> {
@@ -104,15 +98,6 @@ impl DocumentationAssets {
         append_output_asset(config, "output.html.additional-js", return_js_rel_path)
             .context("failed to append documentation return script to output.html.additional-js")?;
 
-        self.append_documentation_search_assets(config)
-    }
-
-    pub fn append_documentation_search_assets(&self, config: &mut Config) -> Result<()> {
-        let search_js_rel_path = self.asset_dir.join(DOCUMENTATION_SEARCH_JS_NAME);
-        append_output_asset(config, "output.html.additional-js", search_js_rel_path).context(
-            "failed to append documentation search override to output.html.additional-js",
-        )?;
-
         Ok(())
     }
 }
@@ -121,30 +106,20 @@ impl DocumentationAssets {
 pub(crate) struct DocumentationPageMetadataPreprocessor {
     book_output_rel: PathBuf,
     documentation_index_rel: Option<PathBuf>,
-    search_index_rel: PathBuf,
 }
 
 impl DocumentationPageMetadataPreprocessor {
-    pub(crate) fn new(
-        book_output_rel: PathBuf,
-        documentation_index_rel: PathBuf,
-        search_index_rel: PathBuf,
-    ) -> Self {
+    pub(crate) fn new(book_output_rel: PathBuf, documentation_index_rel: PathBuf) -> Self {
         Self {
             book_output_rel,
             documentation_index_rel: Some(documentation_index_rel),
-            search_index_rel,
         }
     }
 
-    pub(crate) fn without_documentation_index_target(
-        book_output_rel: PathBuf,
-        search_index_rel: PathBuf,
-    ) -> Self {
+    pub(crate) fn without_documentation_index_target(book_output_rel: PathBuf) -> Self {
         Self {
             book_output_rel,
             documentation_index_rel: None,
-            search_index_rel,
         }
     }
 
@@ -169,15 +144,26 @@ impl DocumentationPageMetadataPreprocessor {
                 .map(|documentation_index_rel| {
                     path_to_string(&relative_path(chapter_output_dir, documentation_index_rel))
                 });
-        let search_index_target =
-            path_to_string(&relative_path(chapter_output_dir, &self.search_index_rel));
+        let search_index_target = path_to_string(&relative_path(
+            chapter_output_dir,
+            Path::new(crate::search::SHARED_SEARCH_INDEX_NAME),
+        ));
         let metadata = PageMetadata {
             documentation_index_target,
             search_index_target,
+            book_to_site_root: "../".repeat(self.book_output_rel.components().count()),
         };
         let json = serde_json::to_string(&metadata).context("failed to serialize page metadata")?;
+        // searcher.js can request the index immediately on a cold ?search= load.
         let prefix = format!(
-            "<script type=\"application/json\" id=\"{DOCUMENTATION_PAGE_METADATA_ID}\">{json}</script>\n\n"
+            "<script type=\"application/json\" id=\"{DOCUMENTATION_PAGE_METADATA_ID}\">{json}</script>\n\
+<script>\n\
+(() => {{\n\
+    const metadata = JSON.parse(document.getElementById(\"{DOCUMENTATION_PAGE_METADATA_ID}\").textContent);\n\
+    window.path_to_searchindex_js = metadata.searchIndexTarget;\n\
+    window.bookshelfBookToSiteRoot = metadata.bookToSiteRoot;\n\
+}})();\n\
+</script>\n\n"
         );
         chapter.content.insert_str(0, &prefix);
         Ok(())
@@ -228,6 +214,7 @@ struct PageMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     documentation_index_target: Option<String>,
     search_index_target: String,
+    book_to_site_root: String,
 }
 
 fn append_output_asset(config: &mut Config, key: &str, asset_path: PathBuf) -> Result<()> {
@@ -515,30 +502,6 @@ fn render_documentation_return_css() -> String {
     .replace("__LINK_CLASS__", DOCUMENTATION_RETURN_LINK_CLASS)
 }
 
-fn render_documentation_search_js() -> String {
-    format!(
-        "(() => {{\n\
-const metadata = readDocumentationPageMetadata();\n\
-if (typeof metadata.searchIndexTarget === \"string\" && metadata.searchIndexTarget !== \"\") {{\n\
-    window.path_to_searchindex_js = metadata.searchIndexTarget;\n\
-}}\n\
-\n\
-function readDocumentationPageMetadata() {{\n\
-    const node = document.getElementById(\"{metadata_id}\");\n\
-    if (!node) {{\n\
-        return {{}};\n\
-    }}\n\
-    try {{\n\
-        return JSON.parse(node.textContent || \"{{}}\");\n\
-    }} catch (_err) {{\n\
-        return {{}};\n\
-    }}\n\
-}}\n\
-}})();\n",
-        metadata_id = DOCUMENTATION_PAGE_METADATA_ID,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,10 +556,6 @@ mod tests {
             js_assets[1],
             PathBuf::from(".generated/bookshelf/documentation-return.js")
         );
-        assert_eq!(
-            js_assets[2],
-            PathBuf::from(".generated/bookshelf/documentation-search.js")
-        );
         assert_file_contents(
             temp_root.join(".generated/bookshelf/.gitignore"),
             DOCUMENTATION_ASSET_GITIGNORE_CONTENTS,
@@ -606,20 +565,14 @@ mod tests {
             DOCUMENTATION_ASSET_README_CONTENTS,
         );
         assert!(temp_root.join(&js_assets[1]).exists());
-        assert!(temp_root.join(&js_assets[2]).exists());
+        assert_eq!(js_assets.len(), 2);
         assert_file_contains(temp_root.join(&js_assets[1]), "Docs Portal");
-
-        let search_js = fs::read_to_string(temp_root.join(&js_assets[2]))
-            .expect("search override should be readable");
-        assert!(search_js.contains("readDocumentationPageMetadata"));
-        assert!(search_js.contains("window.path_to_searchindex_js"));
-        assert!(search_js.contains("searchIndexTarget"));
 
         fs::remove_dir_all(temp_root).expect("temporary asset directory should be removed");
     }
 
     #[test]
-    fn documentation_index_assets_include_card_styles_and_search_without_return_assets() {
+    fn documentation_index_assets_include_card_styles_without_return_assets() {
         let temp_root = make_temp_dir("mdbook-bookshelf-index-ui");
         let ui_assets =
             DocumentationAssets::new(&temp_root, Path::new(".generated/bookshelf"), "Docs Portal");
@@ -645,51 +598,6 @@ mod tests {
         assert_file_contains(temp_root.join(&css_assets[0]), ".bookshelf-list");
         assert_file_contains(temp_root.join(&css_assets[0]), ".bookshelf-book");
 
-        let js_assets = config
-            .get::<Vec<PathBuf>>("output.html.additional-js")
-            .expect("js assets should deserialize")
-            .expect("js assets should exist");
-        assert_eq!(
-            js_assets,
-            vec![PathBuf::from(
-                ".generated/bookshelf/documentation-search.js"
-            )]
-        );
-
-        fs::remove_dir_all(temp_root).expect("temporary asset directory should be removed");
-    }
-
-    #[test]
-    fn documentation_search_assets_can_be_appended_without_return_assets() {
-        let temp_root = make_temp_dir("mdbook-bookshelf-search-only-ui");
-        let ui_assets =
-            DocumentationAssets::new(&temp_root, Path::new(".generated/bookshelf"), "Docs Portal");
-        let mut config = Config::default();
-
-        ui_assets
-            .ensure_documentation_runtime_assets()
-            .expect("asset generation should succeed");
-        ui_assets
-            .append_documentation_search_assets(&mut config)
-            .expect("search asset config append should succeed");
-
-        let css_assets = config
-            .get::<Vec<PathBuf>>("output.html.additional-css")
-            .expect("css assets should deserialize")
-            .unwrap_or_default();
-        assert!(css_assets.is_empty());
-
-        let js_assets = config
-            .get::<Vec<PathBuf>>("output.html.additional-js")
-            .expect("js assets should deserialize")
-            .expect("js assets should exist");
-        assert_eq!(
-            js_assets,
-            vec![PathBuf::from(
-                ".generated/bookshelf/documentation-search.js"
-            )]
-        );
-
         fs::remove_dir_all(temp_root).expect("temporary asset directory should be removed");
     }
 
@@ -698,7 +606,6 @@ mod tests {
         let preprocessor = DocumentationPageMetadataPreprocessor::new(
             PathBuf::from("modules/parser/docs"),
             PathBuf::from("index.html"),
-            PathBuf::from("modules/parser/docs/bookshelf-searchindex.js"),
         );
         let mut chapter = Chapter::new(
             "Modal Groups",
@@ -717,7 +624,7 @@ mod tests {
             .contains("\"documentationIndexTarget\":\"../../../../index.html\""));
         assert!(chapter
             .content
-            .contains("\"searchIndexTarget\":\"../bookshelf-searchindex.js\""));
+            .contains("\"searchIndexTarget\":\"../../../../searchindex.js\""));
     }
 
     #[test]
@@ -725,7 +632,6 @@ mod tests {
         let preprocessor = DocumentationPageMetadataPreprocessor::new(
             PathBuf::from("docs"),
             PathBuf::from("index.html"),
-            PathBuf::from("docs/bookshelf-searchindex.js"),
         );
         let mut chapter = Chapter::new(
             "Bookshelf",
@@ -743,7 +649,7 @@ mod tests {
             .contains("\"documentationIndexTarget\":\"../index.html\""));
         assert!(chapter
             .content
-            .contains("\"searchIndexTarget\":\"bookshelf-searchindex.js\""));
+            .contains("\"searchIndexTarget\":\"../searchindex.js\""));
     }
 
     #[test]
@@ -751,7 +657,6 @@ mod tests {
         let preprocessor =
             DocumentationPageMetadataPreprocessor::without_documentation_index_target(
                 PathBuf::new(),
-                PathBuf::from("searchindex.js"),
             );
         let mut chapter = Chapter::new(
             "Documentation",
@@ -769,15 +674,6 @@ mod tests {
         assert!(chapter
             .content
             .contains("\"searchIndexTarget\":\"searchindex.js\""));
-    }
-
-    #[test]
-    fn render_documentation_search_js_uses_page_metadata() {
-        let script = render_documentation_search_js();
-
-        assert!(script.contains("readDocumentationPageMetadata"));
-        assert!(script.contains("searchIndexTarget"));
-        assert!(script.contains("window.path_to_searchindex_js = metadata.searchIndexTarget;"));
     }
 
     #[test]

@@ -888,7 +888,6 @@ fn assert_documentation_index_body(body: &str, categories: &[ExpectedDocumentati
     assert_text_contains(body, "id=\"mdbook-sidebar\"");
     assert_text_contains(body, "id=\"mdbook-search-wrapper\"");
     assert_text_contains(body, "documentation-index.css");
-    assert_text_contains(body, "documentation-search.js");
     assert_text_contains(body, "\"searchIndexTarget\":\"searchindex.js\"");
     assert_text_not_contains(body, "class=\"documentation-index\"");
     assert_text_contains(body, "class=\"bookshelf-list\"");

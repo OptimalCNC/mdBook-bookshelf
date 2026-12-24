@@ -1,7 +1,6 @@
 use crate::catalog::{InputBook, InputCatalog};
 use crate::documentation_ui::{DocumentationAssets, DocumentationPageMetadataPreprocessor};
 use crate::load_single_book_with_config_and_parsed_summary;
-use crate::search::SHARED_SEARCH_INDEX_NAME;
 use anyhow::{Context, Result};
 use mdbook_driver::config::Config;
 use mdbook_summary::parse_summary;
@@ -81,10 +80,7 @@ pub(crate) fn build_documentation_index_book(
     let page_count = mdbook.book.chapters().count();
 
     mdbook.with_preprocessor(
-        DocumentationPageMetadataPreprocessor::without_documentation_index_target(
-            PathBuf::new(),
-            PathBuf::from(SHARED_SEARCH_INDEX_NAME),
-        ),
+        DocumentationPageMetadataPreprocessor::without_documentation_index_target(PathBuf::new()),
     );
 
     let html_build_dir = mdbook.build_dir_for("html");

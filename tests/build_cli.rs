@@ -280,7 +280,11 @@ process.stdout.write(
 const SEARCH_RUNTIME_HARNESS: &str = r##"
 const fs = require("node:fs");
 
-const [elasticlunrPath, searchIndexPath, pageHref, pathToRoot, query] = process.argv.slice(1);
+const [elasticlunrPath, pagePath, pageHref, query] = process.argv.slice(1);
+const path = require("node:path");
+const html = fs.readFileSync(pagePath, "utf8");
+const pathToRoot = html.match(/const path_to_root = "([^"]*)"/)[1];
+const metadata = html.split('id="mdbook-bookshelf-page-metadata">')[1].split("</script>")[0];
 const pageUrl = new URL(pageHref);
 
 globalThis.window = {
@@ -290,8 +294,11 @@ globalThis.window = {
   },
   search: {},
 };
-globalThis.document = {};
+globalThis.document = { getElementById: () => ({ textContent: metadata }) };
 globalThis.path_to_root = pathToRoot;
+const setup = html.split("</script>").find(script => script.includes("metadata.searchIndexTarget"));
+eval(setup.split("<script>")[1]);
+const searchIndexPath = path.resolve(path.dirname(pagePath), window.path_to_searchindex_js);
 
 const elasticlunrApi = require(elasticlunrPath);
 eval(fs.readFileSync(searchIndexPath, "utf8"));
@@ -519,11 +526,8 @@ while ((match = scriptPattern.exec(pageHtml)) !== null) {
     });
     continue;
   }
-  if (src.endsWith("documentation-search.js")) {
-    relevantScripts.push({
-      label: src,
-      code: fs.readFileSync(path.resolve(path.dirname(pageHtmlPath), src), "utf8"),
-    });
+  if (!src && content.includes("metadata.searchIndexTarget")) {
+    relevantScripts.push({ label: "bookshelf", code: content });
   }
 }
 
@@ -541,7 +545,7 @@ const combinedSource = relevantScripts
       lines.push(
         "globalThis.__audit.configuredAfterSearcher = window.path_to_searchindex_js || \"\";",
       );
-    } else if (script.label.endsWith("documentation-search.js")) {
+    } else if (script.label === "bookshelf") {
       lines.push(
         "globalThis.__audit.configuredAfterOverride = window.path_to_searchindex_js || \"\";",
       );
@@ -601,7 +605,6 @@ fn build_cli_emits_documentation_index_and_book_runtime_assets_from_fixture_asse
     assert_text_contains(&root_entry_html, "id=\"mdbook-search-wrapper\"");
     assert_text_contains(&root_entry_html, "default_dark_theme = \"ayu\"");
     assert_text_contains(&root_entry_html, "documentation-index.css");
-    assert_text_contains(&root_entry_html, "documentation-search.js");
     assert_text_contains(&root_entry_html, "\"searchIndexTarget\":\"searchindex.js\"");
     assert_text_not_contains(&root_entry_html, "documentation-return.css");
     assert_text_not_contains(&root_entry_html, "documentation-return.js");
@@ -645,7 +648,6 @@ fn build_cli_emits_documentation_index_and_book_runtime_assets_from_fixture_asse
     assert_text_contains(&root_index_html, "href=\"./onboarding.html\"");
     assert_text_contains(&root_index_html, "documentation-return.css");
     assert_text_contains(&root_index_html, "documentation-return.js");
-    assert_text_contains(&root_index_html, "documentation-search.js");
     assert_text_not_contains(&root_index_html, "bookshelf-return.css");
     assert_text_not_contains(&root_index_html, "bookshelf-return.js");
     assert_text_not_contains(&root_index_html, "bookshelf-search.js");
@@ -656,7 +658,7 @@ fn build_cli_emits_documentation_index_and_book_runtime_assets_from_fixture_asse
     );
     assert_text_contains(
         &root_index_html,
-        "\"searchIndexTarget\":\"bookshelf-searchindex.js\"",
+        "\"searchIndexTarget\":\"../searchindex.js\"",
     );
     assert_text_not_contains(&root_index_html, "bookshelf-breadcrumb");
     assert_stock_search_contract(&output_dir.join("docs"), &root_index_html);
@@ -677,7 +679,6 @@ fn build_cli_emits_documentation_index_and_book_runtime_assets_from_fixture_asse
         assert_read_to_string(output_dir.join("modules/parser/docs/index.html"));
     assert_text_contains(&parser_index_html, "documentation-return.css");
     assert_text_contains(&parser_index_html, "documentation-return.js");
-    assert_text_contains(&parser_index_html, "documentation-search.js");
     assert_text_not_contains(&parser_index_html, "bookshelf-return.css");
     assert_text_not_contains(&parser_index_html, "bookshelf-return.js");
     assert_text_not_contains(&parser_index_html, "bookshelf-search.js");
@@ -687,7 +688,7 @@ fn build_cli_emits_documentation_index_and_book_runtime_assets_from_fixture_asse
     );
     assert_text_contains(
         &parser_index_html,
-        "\"searchIndexTarget\":\"bookshelf-searchindex.js\"",
+        "\"searchIndexTarget\":\"../../../searchindex.js\"",
     );
     assert_text_not_contains(&parser_index_html, "bookshelf-breadcrumb");
     assert_stock_search_contract(&output_dir.join("modules/parser/docs"), &parser_index_html);
@@ -853,9 +854,7 @@ fn build_cli_emits_documentation_index_and_book_runtime_assets_from_fixture_asse
     assert!(fixture_root
         .join(".mdbook/bookshelf/documentation-return.js")
         .exists());
-    assert!(fixture_root
-        .join(".mdbook/bookshelf/documentation-search.js")
-        .exists());
+
     assert_file_contains(
         fixture_root.join(".mdbook/bookshelf/documentation-index.css"),
         ".bookshelf-list",
@@ -939,7 +938,6 @@ fn build_cli_smoke_builds_public_self_contained_example_from_default_config_path
     );
     assert_text_contains(&documentation_index_html, "id=\"mdbook-search-wrapper\"");
     assert_text_contains(&documentation_index_html, "documentation-index.css");
-    assert_text_contains(&documentation_index_html, "documentation-search.js");
     assert_text_contains(
         &documentation_index_html,
         "\"searchIndexTarget\":\"searchindex.js\"",
@@ -1388,13 +1386,9 @@ sequenceDiagram
     assert_file_contains(child_mermaid_init_js, "__bookshelfMermaidInit");
 
     assert_text_contains(&root_index_html, "documentation-return.js");
-    assert_text_contains(&root_index_html, "documentation-search.js");
     assert_text_contains(&child_index_html, "documentation-return.js");
-    assert_text_contains(&child_index_html, "documentation-search.js");
     assert_single_file_named_recursive(&root_output, "documentation-return.js");
-    assert_single_file_named_recursive(&root_output, "documentation-search.js");
     assert_single_file_named_recursive(&child_output, "documentation-return.js");
-    assert_single_file_named_recursive(&child_output, "documentation-search.js");
     assert_no_file_named_recursive(&root_output, "bookshelf-breadcrumb.js");
     assert_no_file_named_recursive(&child_output, "bookshelf-breadcrumb.js");
 
@@ -1728,35 +1722,19 @@ fn build_cli_uses_shared_site_wide_search_index() {
     assert_text_contains(&shared_search_js, "\"docs/architecture.html#architecture\"");
 
     let documentation_index_html = assert_read_to_string(output_dir.join("index.html"));
-    let root_index_html = assert_read_to_string(output_dir.join("docs/index.html"));
     let parser_grammar_html =
         assert_read_to_string(output_dir.join("modules/parser/docs/grammar.html"));
-    assert_text_contains(&documentation_index_html, "documentation-search.js");
     assert_text_contains(
         &documentation_index_html,
         "\"searchIndexTarget\":\"searchindex.js\"",
     );
     assert_text_not_contains(&documentation_index_html, "documentationIndexTarget");
-    assert_text_contains(&root_index_html, "documentation-search.js");
-    assert_text_contains(&parser_grammar_html, "documentation-search.js");
 
-    let root_search_override =
-        assert_single_file_named_recursive(&output_dir.join("docs"), "documentation-search.js");
-    let parser_search_override = assert_single_file_named_recursive(
-        &output_dir.join("modules/parser/docs"),
-        "documentation-search.js",
-    );
-    assert_file_contains(
-        root_search_override,
-        "window.path_to_searchindex_js = metadata.searchIndexTarget;",
-    );
-    assert_file_contains(
-        parser_search_override,
-        "window.path_to_searchindex_js = metadata.searchIndexTarget;",
-    );
+    assert_single_file_named_recursive(&output_dir, "searchindex.js");
+    assert_no_file_named_recursive(&output_dir, "bookshelf-searchindex.js");
     assert_text_contains(
         &parser_grammar_html,
-        "\"searchIndexTarget\":\"bookshelf-searchindex.js\"",
+        "\"searchIndexTarget\":\"../../../searchindex.js\"",
     );
     assert_text_contains(
         &parser_grammar_html,
@@ -1771,18 +1749,16 @@ fn build_cli_uses_shared_site_wide_search_index() {
 
     assert_runtime_search_result(
         &elasticlunr_js,
-        &output_dir.join("docs/bookshelf-searchindex.js"),
+        &output_dir.join("docs/index.html"),
         "https://example.test/docs/index.html",
-        "",
         "concern sidebar",
         "Fixture Parser » Grammar » Grammar",
         "https://example.test/modules/parser/docs/grammar.html?highlight=concern%20sidebar#grammar",
     );
     assert_runtime_search_result(
         &elasticlunr_js,
-        &output_dir.join("modules/parser/docs/bookshelf-searchindex.js"),
+        &output_dir.join("modules/parser/docs/grammar.html"),
         "https://example.test/modules/parser/docs/grammar.html",
-        "",
         "scoped label",
         "Fixture Core » Architecture » Architecture",
         "https://example.test/docs/architecture.html?highlight=scoped%20label#architecture",
@@ -1810,7 +1786,6 @@ fn build_cli_repo_scale_whole_system_acceptance_audit() {
     assert_text_contains(&documentation_index_html, "id=\"mdbook-sidebar\"");
     assert_text_contains(&documentation_index_html, "id=\"mdbook-search-wrapper\"");
     assert_text_contains(&documentation_index_html, "documentation-index.css");
-    assert_text_contains(&documentation_index_html, "documentation-search.js");
     assert_text_contains(
         &documentation_index_html,
         "\"searchIndexTarget\":\"searchindex.js\"",
@@ -1868,8 +1843,6 @@ fn build_cli_repo_scale_whole_system_acceptance_audit() {
         &parser_index_html,
     );
     assert_stock_search_contract(&output_dir.join("modules/hmi/docs"), &hmi_index_html);
-    assert_text_contains(&architecture_html, "documentation-search.js");
-    assert_text_contains(&modal_groups_html, "documentation-search.js");
     assert_text_not_contains(&architecture_html, "bookshelf-breadcrumb");
     assert_text_not_contains(&modal_groups_html, "bookshelf-breadcrumb");
 
@@ -1938,7 +1911,8 @@ fn build_cli_repo_scale_whole_system_acceptance_audit() {
         "https://example.test/modules/gcode-parser/docs/reference/modal-groups.html",
     );
 
-    let shared_search_path = output_dir.join("searchindex.js");
+    let shared_search_path = assert_single_file_named_recursive(&output_dir, "searchindex.js");
+    assert_no_file_named_recursive(&output_dir, "bookshelf-searchindex.js");
     let shared_search_js = assert_read_to_string(shared_search_path.clone());
     assert_text_contains(&shared_search_js, "\"index.html#documentation\"");
     assert_text_contains(
@@ -1956,39 +1930,44 @@ fn build_cli_repo_scale_whole_system_acceptance_audit() {
         "elasticlunr-",
         ".min.js",
     ));
-    assert_runtime_search_result(
-        &elasticlunr_js,
-        &output_dir.join("docs/bookshelf-searchindex.js"),
-        "https://example.test/docs/index.html",
-        "",
-        "modal latch witness token",
-        "G-code Parser » Grammar » Modal Groups » Modal Groups",
-        "https://example.test/modules/gcode-parser/docs/reference/modal-groups.html?highlight=modal%20latch%20witness%20token#modal-groups",
-    );
-    assert_runtime_search_result(
-        &elasticlunr_js,
-        &output_dir.join("modules/gcode-parser/docs/bookshelf-searchindex.js"),
-        "https://example.test/modules/gcode-parser/docs/reference/modal-groups.html",
-        "../",
-        "site-wide breadcrumb label audit witness",
-        "MetaNC » Architecture » Architecture",
-        "https://example.test/docs/architecture.html?highlight=site-wide%20breadcrumb%20label%20audit%20witness#architecture",
-    );
-    assert_runtime_search_result(
-        &elasticlunr_js,
-        &output_dir.join("docs/bookshelf-searchindex.js"),
-        "https://example.test/docs/index.html",
-        "",
-        "interface regions",
-        "HMI » Operator Panels » Operator Panels",
-        "https://example.test/modules/hmi/docs/operator-panels.html?highlight=interface%20regions#operator-panels",
-    );
+    let nested = "modules/gcode-parser/docs/reference/modal-groups.html";
+    for mount in ["https://example.test", "https://example.test/manuals"] {
+        for page in ["index.html", "docs/index.html", nested] {
+            assert_runtime_search_result(
+                &elasticlunr_js,
+                &output_dir.join(page),
+                &format!("{mount}/{page}"),
+                "modal latch witness token",
+                "G-code Parser » Grammar » Modal Groups » Modal Groups",
+                &format!("{mount}/{nested}?highlight=modal%20latch%20witness%20token#modal-groups"),
+            );
+        }
+        let architecture = "docs/architecture.html?highlight=site-wide%20breadcrumb%20label%20audit%20witness#architecture";
+        assert_runtime_search_result(
+            &elasticlunr_js,
+            &output_dir.join(nested),
+            &format!("{mount}/{nested}"),
+            "site-wide breadcrumb label audit witness",
+            "MetaNC » Architecture » Architecture",
+            &format!("{mount}/{architecture}"),
+        );
+        let panels =
+            "modules/hmi/docs/operator-panels.html?highlight=interface%20regions#operator-panels";
+        assert_runtime_search_result(
+            &elasticlunr_js,
+            &output_dir.join("docs/index.html"),
+            &format!("{mount}/docs/index.html"),
+            "interface regions",
+            "HMI » Operator Panels » Operator Panels",
+            &format!("{mount}/{panels}"),
+        );
+    }
 
     fs::remove_dir_all(&output_dir).expect("temp output directory should be removed");
 }
 
 #[test]
-fn build_cli_audits_search_cold_load_residual_on_repo_scale_output() {
+fn build_cli_loads_shared_search_index_on_cold_search() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_book"));
     let fixture_root = repo_root.join("tests/fixtures/build-cli/repo-scale");
@@ -2013,19 +1992,14 @@ fn build_cli_audits_search_cold_load_residual_on_repo_scale_output() {
         "searcher-",
         ".js",
     );
-    assert_script_order(&parser_page_html, &searcher_name, "documentation-search.js");
-
-    let search_override = assert_single_file_named_recursive(
-        &output_dir.join("modules/gcode-parser/docs"),
-        "documentation-search.js",
-    );
-    assert_file_contains(
-        search_override,
-        "window.path_to_searchindex_js = metadata.searchIndexTarget;",
+    assert_script_order(
+        &parser_page_html,
+        "metadata.searchIndexTarget",
+        &searcher_name,
     );
     assert_text_contains(
         &parser_page_html,
-        "\"searchIndexTarget\":\"../bookshelf-searchindex.js\"",
+        "\"searchIndexTarget\":\"../../../../searchindex.js\"",
     );
     assert_text_contains(
         &parser_page_html,
@@ -2051,7 +2025,7 @@ fn build_cli_audits_search_cold_load_residual_on_repo_scale_output() {
         audit
             .script_sequence
             .iter()
-            .any(|entry| entry.ends_with("documentation-search.js")),
+            .any(|entry| entry == "bookshelf"),
         "expected emitted page HTML to include the documentation search override script"
     );
     assert_eq!(
@@ -2064,31 +2038,12 @@ fn build_cli_audits_search_cold_load_residual_on_repo_scale_output() {
         Some(local_search_index.as_str()),
         "expected emitted page config to seed the local per-book search index path"
     );
-    assert_eq!(
-        audit.requested_src.as_deref(),
-        Some(local_search_index.as_str()),
-        "expected initial ?search= cold load to request the page-local search index before the bookshelf override runs"
-    );
-    assert_eq!(
-        audit.requested_id.as_deref(),
-        Some("mdbook-search-index"),
-        "expected searcher.js to request the initial cold-load search index script"
-    );
-    assert_eq!(
-        audit.requested_configured.as_deref(),
-        Some(local_search_index.as_str()),
-        "expected the emitted page to remain configured for the local per-book index when searcher.js issues the initial cold-load request"
-    );
-    assert_eq!(
-        audit.configured_after_searcher.as_deref(),
-        Some(local_search_index.as_str()),
-        "expected searcher.js startup to preserve the page-local search index path until the later override script runs"
-    );
-    assert_eq!(
-        audit.configured_after_override.as_deref(),
-        Some("../bookshelf-searchindex.js"),
-        "expected the later bookshelf override to switch the nested page to the localized shared search index path"
-    );
+    let shared = Some("../../../../searchindex.js");
+    assert_eq!(audit.requested_src.as_deref(), shared);
+    assert_eq!(audit.requested_id.as_deref(), Some("mdbook-search-index"));
+    assert_eq!(audit.requested_configured.as_deref(), shared);
+    assert_eq!(audit.configured_after_searcher.as_deref(), shared);
+    assert_eq!(audit.configured_after_override.as_deref(), shared);
 
     fs::remove_dir_all(&output_dir).expect("temp output directory should be removed");
 }
@@ -2292,20 +2247,13 @@ fn assert_runtime_toc(
 
 fn assert_runtime_search_result(
     elasticlunr_path: &Path,
-    searchindex_path: &Path,
+    page_path: &Path,
     page_href: &str,
-    path_to_root: &str,
     query: &str,
     expected_breadcrumbs: &str,
     expected_href: &str,
 ) {
-    let result = run_search_runtime(
-        elasticlunr_path,
-        searchindex_path,
-        page_href,
-        path_to_root,
-        query,
-    );
+    let result = run_search_runtime(elasticlunr_path, page_path, page_href, query);
 
     assert!(
         result.count > 0,
@@ -2353,18 +2301,16 @@ fn run_toc_runtime(script_path: &Path, page_href: &str, path_to_root: &str) -> T
 
 fn run_search_runtime(
     elasticlunr_path: &Path,
-    searchindex_path: &Path,
+    page_path: &Path,
     page_href: &str,
-    path_to_root: &str,
     query: &str,
 ) -> SearchRuntimeResult {
     let output = Command::new("node")
         .arg("-e")
         .arg(SEARCH_RUNTIME_HARNESS)
         .arg(elasticlunr_path)
-        .arg(searchindex_path)
+        .arg(page_path)
         .arg(page_href)
-        .arg(path_to_root)
         .arg(query)
         .output()
         .expect("node search harness should run");
@@ -2372,7 +2318,7 @@ fn run_search_runtime(
     if !output.status.success() {
         panic!(
             "node search harness failed for {}\nstdout:\n{}\nstderr:\n{}",
-            searchindex_path.display(),
+            page_path.display(),
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
