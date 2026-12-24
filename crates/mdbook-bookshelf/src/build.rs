@@ -5,7 +5,7 @@ use crate::documentation_index::{
 use crate::documentation_ui::{DocumentationAssets, DocumentationPageMetadataPreprocessor};
 use crate::load_single_book_with_config_and_parsed_summary;
 use crate::route_paths::{path_to_string, relative_path};
-use crate::search::{write_site_wide_search_index, LOCAL_SHARED_SEARCH_INDEX_NAME};
+use crate::search::write_site_wide_search_index;
 use crate::site_root_link_preprocessor::{SiteRootLinkMap, SiteRootLinkPreprocessor};
 use anyhow::{Context, Result};
 use mdbook_driver::book::Book;
@@ -217,7 +217,6 @@ fn build_catalog_book(
     mdbook.with_preprocessor(DocumentationPageMetadataPreprocessor::new(
         book.output_rel.clone(),
         documentation_index_rel.to_path_buf(),
-        book.output_rel.join(LOCAL_SHARED_SEARCH_INDEX_NAME),
     ));
 
     let html_build_dir = mdbook.build_dir_for("html");

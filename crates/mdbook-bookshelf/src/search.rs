@@ -1,5 +1,5 @@
 use crate::catalog::InputCatalog;
-use crate::route_paths::{path_to_string, relative_path};
+use crate::route_paths::path_to_string;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -8,7 +8,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) const SHARED_SEARCH_INDEX_NAME: &str = "searchindex.js";
-pub(crate) const LOCAL_SHARED_SEARCH_INDEX_NAME: &str = "bookshelf-searchindex.js";
 
 const SEARCH_INDEX_JS_PREFIX: &str = "window.search = Object.assign(window.search, JSON.parse('";
 const SEARCH_INDEX_JS_SUFFIX: &str = "'));";
@@ -29,9 +28,6 @@ pub(crate) fn write_site_wide_search_index(
             output_path.display()
         )
     })?;
-
-    write_localized_search_indexes(catalog, site_dest_dir, &payload)
-        .context("failed to write localized shared search indexes")?;
 
     Ok(())
 }
@@ -129,9 +125,18 @@ fn parse_search_index_file(path: &Path) -> Result<SearchPayload> {
 fn render_search_index_js(payload: &SearchPayload) -> Result<String> {
     let json =
         serde_json::to_string(payload).context("failed to serialize shared search payload")?;
+    // mdBook prepends path_to_root itself. Rebase only the URLs it reads for displayed hits.
     Ok(format!(
-        "window.search = Object.assign(window.search, {});\n",
-        json
+        r#"window.search = Object.assign(window.search, {json});
+if (window.bookshelfBookToSiteRoot) {{
+    window.search.doc_urls = new Proxy(window.search.doc_urls, {{
+        get(urls, key) {{
+            const value = urls[key];
+            return typeof value === "string" ? window.bookshelfBookToSiteRoot + value : value;
+        }}
+    }});
+}}
+"#
     ))
 }
 
@@ -292,12 +297,6 @@ fn translate_doc_url(output_rel: &Path, doc_url: &str) -> String {
     with_anchor(path_to_string(&target), anchor)
 }
 
-fn localize_doc_url(current_output_rel: &Path, canonical_doc_url: &str) -> String {
-    let (path_part, anchor) = split_doc_url_anchor(canonical_doc_url);
-    let relative = relative_path(current_output_rel, Path::new(path_part));
-    with_anchor(path_to_string(&relative), anchor)
-}
-
 fn split_doc_url_anchor(doc_url: &str) -> (&str, Option<&str>) {
     match doc_url.split_once('#') {
         Some((path, anchor)) => (path, Some(anchor)),
@@ -310,43 +309,6 @@ fn with_anchor(path: String, anchor: Option<&str>) -> String {
         Some(anchor) => format!("{path}#{anchor}"),
         None => path,
     }
-}
-
-fn write_localized_search_indexes(
-    catalog: &InputCatalog,
-    site_dest_dir: &Path,
-    canonical_payload: &SearchPayload,
-) -> Result<()> {
-    for book in &catalog.books {
-        let localized_payload = localize_search_payload(&book.output_rel, canonical_payload);
-        let output_path = site_dest_dir
-            .join(&book.output_rel)
-            .join(LOCAL_SHARED_SEARCH_INDEX_NAME);
-        let contents = render_search_index_js(&localized_payload)
-            .context("failed to render localized shared search index")?;
-        fs::write(&output_path, contents).with_context(|| {
-            format!(
-                "failed to write localized shared search index for book '{}' at {}",
-                book.id,
-                output_path.display()
-            )
-        })?;
-    }
-
-    Ok(())
-}
-
-fn localize_search_payload(
-    current_output_rel: &Path,
-    canonical_payload: &SearchPayload,
-) -> SearchPayload {
-    let mut localized = canonical_payload.clone();
-    localized.doc_urls = canonical_payload
-        .doc_urls
-        .iter()
-        .map(|doc_url| localize_doc_url(current_output_rel, doc_url))
-        .collect();
-    localized
 }
 
 fn remap_inverted_index_doc_refs(
@@ -489,7 +451,7 @@ fn take_hex_digits(chars: &mut std::str::Chars<'_>, count: usize) -> Result<Stri
     Ok(digits)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 struct SearchPayload {
     doc_urls: Vec<String>,
     index: SavedIndex,
@@ -521,7 +483,7 @@ impl SearchPayload {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 struct SavedIndex {
     #[serde(rename = "documentStore")]
     document_store: DocumentStore,
@@ -534,7 +496,7 @@ struct SavedIndex {
     version: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 struct DocumentStore {
     #[serde(rename = "docInfo")]
     doc_info: BTreeMap<String, Value>,
@@ -556,13 +518,6 @@ mod tests {
         assert_eq!(
             translate_doc_url(Path::new("docs"), "./architecture.html#architecture"),
             "docs/architecture.html#architecture"
-        );
-        assert_eq!(
-            localize_doc_url(
-                Path::new("modules/parser/docs"),
-                "docs/architecture.html#architecture"
-            ),
-            "../../../docs/architecture.html#architecture"
         );
     }
 

@@ -63,11 +63,11 @@ Current search behavior:
 
 - each built book still emits its own stock mdBook search assets
 - the generated documentation index also emits a stock mdBook search payload
-- `mdbook-bookshelf` composes a site-wide shared index at `/searchindex.js`
-- each book also gets a localized `bookshelf-searchindex.js`
-- `documentation-search.js` switches mdBook's search loader to the localized
-  shared index on content pages and to `/searchindex.js` on the generated
-  documentation index
+- `mdbook-bookshelf` merges those payloads into a single `searchindex.js` at
+  the portal root
+- opening search or following a link with `?search=` loads the same index
+  from any book, including when the portal is hosted under a path such as
+  `/manuals/`
 - results can open pages in other books
 - result labels use mdBook's normal breadcrumb-style search labels, for example
   `G-code Parser » Grammar » Modal Groups » Modal Groups`
@@ -81,12 +81,7 @@ Search caveats:
   exactly one stock mdBook `searchindex-*.js` file, because those emitted
   payloads are the merge inputs
 - those stock payloads must stay compatible with each other so
-  `mdbook-bookshelf` can merge and localize the shared search data
-- every content book receives its own localized `bookshelf-searchindex.js`
-  data file; this is separate from the `documentation-search.js` runtime script
-- on a cold load with `?search=`, mdBook may first request the page-local
-  per-book `searchindex-*.js`; the documentation runtime then switches future
-  search loading to the localized shared index
+  `mdbook-bookshelf` can merge them
 
 ## Constraints Readers Will Notice
 

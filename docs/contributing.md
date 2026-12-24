@@ -67,9 +67,9 @@ flowchart TD
 - `build.rs` orchestrates the full site build
 - `documentation_index.rs` writes the generated documentation-index source and
   builds the site-root documentation index with mdBook
-- `documentation_ui.rs` writes the runtime assets for the return button and
-  search override, and injects page metadata
-- `search.rs` composes the shared search index and localized wrappers
+- `documentation_ui.rs` generates runtime assets and injects page metadata
+  and early search configuration
+- `search.rs` merges the site-wide index and resolves result URLs on demand
 - `serve.rs` builds and serves the generated site
 - `tests/` holds config, navigation, build, and serve coverage
 
